@@ -25,7 +25,6 @@
   #knob{width:50px;height:50px;border-radius:50%;background:#fff8}
   body.touch .t{display:flex}
 </style>
-<script type="importmap">{"imports":{"three":"/three.js"}}</script>
 </head>
 <body>
 <div class="o" id="top"></div>
@@ -44,8 +43,16 @@
   <div>WASD kretanje · miš okretanje · SPACE skok<br>Drži E / Shift / desni klik = drži se<br>F / lijevi klik = gurni · mobitel: gumbi na ekranu</div>
 </div>
 <script type="module">
-import * as THREE from 'three';
-import { ROUND, G, HOLE, R, power, gust, key, shelter, pullDir, lost } from '/shared.js';
+// ===== UPIŠI ADRESU SVOG SERVERA (npr. https://crna-rupa.onrender.com) =====
+const SERVER_URL = 'OVDJE_UPISI_ADRESU_SERVERA';
+// =============================================================================
+const BASE = SERVER_URL.trim().replace(/\/+$/, '');
+if (!/^https?:\/\//.test(BASE)) {
+  document.getElementById('menu').innerHTML = '<h1>🕳️ Crna rupa</h1><p>U datoteci <b>index.html</b> upiši adresu servera u<br><code>const SERVER_URL = \'...\'</code><br>(adresu ti da Render, počinje s https://)</p>';
+  throw new Error('SERVER_URL nije upisan');
+}
+const THREE = await import(BASE + '/three.js');
+const { ROUND, G, HOLE, R, power, gust, key, shelter, pullDir, lost } = await import(BASE + '/shared.js');
 const $ = id => document.getElementById(id);
 const touch = matchMedia('(pointer:coarse)').matches;
 if (touch) document.body.classList.add('touch');
@@ -225,7 +232,7 @@ const feed = [];
 const say = s => { feed.push({ s, at: performance.now() }); if (feed.length > 5) feed.shift(); };
 const tx = o => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 function connect(name) {
-  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  ws = new WebSocket(BASE.replace(/^http/, 'ws'));
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => tx({ type: 'join', name });
   ws.onclose = () => { $('msg').textContent = 'Veza je prekinuta. Osvježi stranicu.'; ws = null; };

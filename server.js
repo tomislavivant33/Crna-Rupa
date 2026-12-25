@@ -21,7 +21,7 @@ const server = http.createServer((req, res) => {
   const f = FILES[req.url.split('?')[0]];
   if (!f) { res.writeHead(404); return res.end(); }
   cache[f[0]] ||= zlib.gzipSync(fs.readFileSync(path.join(DIR, f[0])));
-  res.writeHead(200, { 'Content-Type': f[1] + '; charset=utf-8', 'Content-Encoding': 'gzip' });
+  res.writeHead(200, { 'Content-Type': f[1] + '; charset=utf-8', 'Content-Encoding': 'gzip', 'Access-Control-Allow-Origin': '*' });
   res.end(cache[f[0]]);
 });
 const wss = new WebSocketServer({ server, maxPayload: 2048, perMessageDeflate: false });
