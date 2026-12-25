@@ -40,19 +40,27 @@
   <h1>🕳️ Crna rupa</h1>
   <input id="name" maxlength="14" placeholder="Tvoje ime">
   <button id="join">Igraj</button>
+  <div id="err" style="color:#ff8a8a;max-width:420px"></div>
   <div>WASD kretanje · miš okretanje · SPACE skok<br>Drži E / Shift / desni klik = drži se<br>F / lijevi klik = gurni · mobitel: gumbi na ekranu</div>
 </div>
 <script type="module">
 // ===== UPIŠI ADRESU SVOG SERVERA (npr. https://crna-rupa.onrender.com) =====
 const SERVER_URL = 'https://crna-rupa.onrender.com';
 // =============================================================================
-const BASE = SERVER_URL.trim().replace(/\/+$/, '');
-if (!/^https?:\/\//.test(BASE)) {
+let BASE = SERVER_URL.trim().replace(/\/+$/, '').replace(/^ws/, 'http');
+if (BASE && !BASE.includes('OVDJE') && !/^https?:\/\//.test(BASE)) BASE = (/^(localhost|127\.|192\.168\.)/.test(BASE) ? 'http://' : 'https://') + BASE;
+if (!BASE || BASE.includes('OVDJE')) {
   document.getElementById('menu').innerHTML = '<h1>🕳️ Crna rupa</h1><p>U datoteci <b>index.html</b> upiši adresu servera u<br><code>const SERVER_URL = \'...\'</code><br>(adresu ti da Render, počinje s https://)</p>';
   throw new Error('SERVER_URL nije upisan');
 }
-const THREE = await import(BASE + '/three.js');
-const { ROUND, G, HOLE, R, power, gust, key, shelter, pullDir, lost } = await import(BASE + '/shared.js');
+let THREE, S;
+try {
+  [THREE, S] = await Promise.all([import(BASE + '/three.js'), import(BASE + '/shared.js')]);
+} catch (e) {
+  document.getElementById('menu').innerHTML = '<h1>🕳️ Crna rupa</h1><p>Ne mogu učitati igru sa servera:<br><b>' + BASE + '</b></p><p>Server na Renderu možda još "spava" – otvori tu adresu u novoj kartici, pričekaj minutu pa osvježi ovu stranicu (Ctrl+F5).<br>Provjeri i da je na GitHubu najnoviji <b>server.js</b> (mora imati Access-Control-Allow-Origin).</p>';
+  throw e;
+}
+const { ROUND, G, HOLE, R, power, gust, key, shelter, pullDir, lost } = S;
 const $ = id => document.getElementById(id);
 const touch = matchMedia('(pointer:coarse)').matches;
 if (touch) document.body.classList.add('touch');
@@ -235,7 +243,11 @@ function connect(name) {
   ws = new WebSocket(BASE.replace(/^http/, 'ws'));
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => tx({ type: 'join', name });
-  ws.onclose = () => { $('msg').textContent = 'Veza je prekinuta. Osvježi stranicu.'; ws = null; };
+  ws.onclose = () => {
+    if (!myId) { $('menu').style.display = 'flex'; $('join').disabled = false; $('join').textContent = 'Igraj'; $('err').textContent = 'Ne mogu se spojiti na ' + BASE + '. Pričekaj da se server probudi pa probaj ponovno.'; }
+    else $('msg').textContent = 'Veza je prekinuta. Osvježi stranicu.';
+    ws = null;
+  };
   ws.onmessage = e => {
     if (typeof e.data !== 'string') {
       const a = new Int16Array(e.data);
@@ -247,7 +259,7 @@ function connect(name) {
       return;
     }
     const m = JSON.parse(e.data);
-    if (m.type === 'welcome') myId = m.id;
+    if (m.type === 'welcome') { myId = m.id; $('menu').style.display = 'none'; }
     else if (m.type === 'world') { loadWorld(m.blocks); me.hold = null; }
     else if (m.type === 'detach') for (const id of m.ids) { const b = blocks[id]; b.state = 1; grid.delete(key(b.x, b.y, b.z)); }
     else if (m.type === 'gone') for (const id of m.ids) { const b = blocks[id]; b.state = 2; place(b); if (me.hold?.b === b) me.hold = null; }
@@ -275,7 +287,10 @@ function connect(name) {
     }
   };
 }
-$('join').onclick = () => { $('menu').style.display = 'none'; connect($('name').value.trim() || 'Igrač'); };
+$('join').onclick = () => {
+  $('join').disabled = true; $('join').textContent = 'Spajam se… (može trajati i minutu)'; $('err').textContent = '';
+  connect($('name').value.trim() || 'Igrač');
+};
 $('name').onkeydown = e => e.key === 'Enter' && $('join').click();
 $('start').onclick = () => tx({ type: 'start' });
 
