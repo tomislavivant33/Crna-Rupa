@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="hr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Crna rupa</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#090b1a;color:#fff;font-family:system-ui,sans-serif;user-select:none;-webkit-user-select:none;touch-action:none}
+  canvas{display:block}
+  .o{position:fixed;text-shadow:0 1px 3px #000;pointer-events:none}
+  #top{top:10px;left:0;right:0;text-align:center;font-size:20px;font-weight:700}
+  #msg{top:22%;left:0;right:0;text-align:center;font-size:24px;font-weight:700;white-space:pre-line;padding:0 12px}
+  #feed{top:60px;left:12px;font-size:14px;white-space:pre-line}
+  #stam{bottom:18px;left:50%;transform:translateX(-50%);width:min(420px,60vw);text-align:center;font-size:14px}
+  #bar{height:16px;background:#0009;border:2px solid #fff8;border-radius:9px;overflow:hidden;margin-top:4px}
+  #fill{height:100%;width:100%}
+  #menu{position:fixed;inset:0;background:#090b1aee;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:16px}
+  input,button{font-size:18px;padding:10px 18px;border-radius:10px;border:0}
+  button{background:#8b5cf6;color:#fff;font-weight:700}
+  #top:not(:empty){width:max-content;margin:auto;padding:5px 16px;background:#140c2bb0;border:1px solid #ffffff33;border-radius:20px}
+  #stam{padding:8px 12px;background:#140c2bb0;border-radius:14px}
+  #start{position:fixed;top:44px;left:50%;transform:translateX(-50%);display:none}
+  .t{position:fixed;width:66px;height:66px;border-radius:50%;background:#fff3;display:none;align-items:center;justify-content:center;font-weight:700;font-size:13px}
+  #joy{left:20px;bottom:70px;width:120px;height:120px}
+  #knob{width:50px;height:50px;border-radius:50%;background:#fff8}
+  body.touch .t{display:flex}
+</style>
+<script type="importmap">{"imports":{"three":"/three.js"}}</script>
+</head>
+<body>
+<div class="o" id="top"></div>
+<div class="o" id="feed"></div>
+<div class="o" id="msg"></div>
+<div class="o" id="stam"><span id="stext"></span><div id="bar"><div id="fill"></div></div></div>
+<button id="start">▶ Pokreni rundu</button>
+<div class="t" id="joy"><div id="knob"></div></div>
+<div class="t" id="bJump" style="right:20px;bottom:70px">SKOK</div>
+<div class="t" id="bGrab" style="right:100px;bottom:70px">DRŽI</div>
+<div class="t" id="bPush" style="right:20px;bottom:150px">GURNI</div>
+<div id="menu">
+  <h1>🕳️ Crna rupa</h1>
+  <input id="name" maxlength="14" placeholder="Tvoje ime">
+  <button id="join">Igraj</button>
+  <div>WASD kretanje · miš okretanje · SPACE skok<br>Drži E / Shift / desni klik = drži se<br>F / lijevi klik = gurni · mobitel: gumbi na ekranu</div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { ROUND, G, HOLE, R, power, gust, key, shelter, pullDir, lost } from '/shared.js';
+const $ = id => document.getElementById(id);
+const touch = matchMedia('(pointer:coarse)').matches;
+if (touch) document.body.classList.add('touch');
+
+// ---------- scena ----------
+const renderer = new THREE.WebGLRenderer({ antialias: !touch, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
+renderer.shadowMap.enabled = !touch; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x2a1c4a, 45, 150);
+const camera = new THREE.PerspectiveCamera(70, 1, .1, 900);
+const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
+addEventListener('resize', resize); resize();
+scene.add(new THREE.HemisphereLight(0xbcd0ff, 0x4a2d63, 1.5));
+const sun = new THREE.DirectionalLight(0xffe2b8, 2.2); sun.position.set(18, 30, 14); scene.add(sun);
+sun.castShadow = !touch; sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -.001; sun.shadow.normalBias = .05;
+Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 1, far: 80 });
+const glowLight = new THREE.DirectionalLight(0xff7a3d, 1.6); glowLight.position.set(HOLE.x, HOLE.y, HOLE.z); scene.add(glowLight);
+
+const box = new THREE.BoxGeometry(1, 1, 1);
+const mat = c => new THREE.MeshLambertMaterial({ color: c });
+const canvasTex = (w, h, draw) => {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'));
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+};
+// nebo s maglicama (prati kameru)
+const sky = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 24), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  vertexShader: 'varying vec3 d; void main(){ d = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+  fragmentShader: `varying vec3 d;
+    float h(vec3 p){ return fract(sin(dot(p, vec3(12.9,78.2,37.7))) * 43758.5); }
+    float n(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+      return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x), mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x),f.y),
+                 mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x), mix(h(i+vec3(0,1,1)),h(i+vec3(1,1,1)),f.x),f.y), f.z); }
+    void main(){
+      float c = n(d*3.)*.6 + n(d*7.)*.3 + n(d*17.)*.1;
+      vec3 col = mix(vec3(.16,.09,.29), vec3(.015,.02,.075), smoothstep(-.1,.7,d.y));
+      col += vec3(.35,.08,.42) * smoothstep(.52,.85,c);
+      col += vec3(.02,.20,.35) * smoothstep(.55,.9, n(d*4.+9.));
+      gl_FragColor = vec4(col,1.);
+    }` }));
+scene.add(sky);
+// zvijezde
+const starPos = new Float32Array(3600);
+for (let i = 0; i < 3600; i += 3) new THREE.Vector3().randomDirection().multiplyScalar(450).toArray(starPos, i);
+const starG = new THREE.BufferGeometry(); starG.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+const stars = new THREE.Points(starG, new THREE.PointsMaterial({ color: 0xdde6ff, size: 1.6, fog: false })); scene.add(stars);
+
+// stjenoviti donji dio otoka, kristali i kamenje koje lebdi
+const rock = c => new THREE.MeshLambertMaterial({ color: c, flatShading: true });
+function jag(geo, k) {                                   // nepravilni rubovi
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), r = 1 + Math.sin(x * 7.3 + z * 3.1 + y * 5.7) * k;
+    p.setXYZ(i, x * r, y, z * r);
+  }
+  geo.computeVertexNormals(); return geo;
+}
+const cliff = new THREE.Mesh(jag(new THREE.CylinderGeometry(R - .6, R * .62, 4, 28, 2, true), .07), rock(0x6e4f3d));
+cliff.position.y = -3; scene.add(cliff);
+const tip = new THREE.Mesh(jag(new THREE.ConeGeometry(R * .64, 16, 16, 5), .16), rock(0x4b3540));
+tip.rotation.x = Math.PI; tip.position.y = -12.9; scene.add(tip);
+const rnd = (a, b) => a + Math.random() * (b - a);
+const crystalG = new THREE.OctahedronGeometry(1);
+for (let i = 0; i < 18; i++) {
+  const c = new THREE.Mesh(crystalG, new THREE.MeshBasicMaterial({ color: i % 2 ? 0x5ff0ff : 0xd56bff }));
+  const a = i * 2.4, y = rnd(-12, -3), r = R * .66 * (1 + (y + 5) / 16) + .4;
+  c.position.set(Math.cos(a) * Math.min(r, R - 1), y, Math.sin(a) * Math.min(r, R - 1)); c.scale.set(.4, rnd(.8, 1.8), .4); scene.add(c);
+}
+const floaters = [];
+const boulder = new THREE.DodecahedronGeometry(1);
+for (let i = 0; i < 24; i++) {
+  const m = new THREE.Mesh(boulder, rock(0x5d4a58)), a = rnd(0, 6.3), r = rnd(26, 60);
+  m.position.set(Math.cos(a) * r, rnd(-20, 8), Math.sin(a) * r); m.scale.setScalar(rnd(.6, 2.6));
+  m.userData.y = m.position.y; floaters.push(m); scene.add(m);
+}
+
+// ---------- crna rupa ----------
+const hole = new THREE.Group(); hole.position.set(HOLE.x, HOLE.y, HOLE.z); scene.add(hole);
+const time = { value: 0 };
+const diskMat = new THREE.ShaderMaterial({
+  uniforms: { time }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+  vertexShader: 'varying vec2 p; void main(){ p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+  fragmentShader: `uniform float time; varying vec2 p;
+    void main(){
+      float r = length(p), a = atan(p.y,p.x), k = (r-11.)/27.;
+      float s = .55 + .25*sin(a*3. + r*.7 - time*3.) + .2*sin(a*7. - r*1.3 - time*5.);
+      float edge = smoothstep(0.,.06,k) * pow(1.-clamp(k,0.,1.),1.6);
+      vec3 col = mix(vec3(1.,.93,.7), vec3(1.,.36,.06), smoothstep(0.,.35,k));
+      col = mix(col, vec3(.45,.1,.9), smoothstep(.35,.9,k));
+      gl_FragColor = vec4(col * s * edge * 2.2, 1.);
+    }` });
+const disk = new THREE.Mesh(new THREE.RingGeometry(11, 38, 96, 8), diskMat);
+disk.rotation.x = -Math.PI / 2 + .12; disk.rotation.y = -.18; hole.add(disk);
+const glow = new THREE.Sprite(new THREE.SpriteMaterial({ fog: false, depthWrite: false, blending: THREE.AdditiveBlending,
+  map: canvasTex(512, 512, x => {
+    const g = x.createRadialGradient(256, 256, 0, 256, 256, 256);
+    [[0, '#000'], [.34, '#000'], [.36, '#fff3c4'], [.40, '#ff9a2e'], [.52, '#7a2bb0'], [1, '#000']].forEach(([o, c]) => g.addColorStop(o, c));
+    x.fillStyle = g; x.fillRect(0, 0, 512, 512);
+  }) }));
+glow.scale.set(58, 58, 1); hole.add(glow);
+const core = new THREE.Mesh(new THREE.SphereGeometry(10.4, 40, 28), new THREE.MeshBasicMaterial({ color: 0, fog: false }));
+hole.add(core);
+
+// prašina koju rupa vuče: pokazuje smjer i jačinu
+const DUST = touch ? 120 : 320;
+const dustPos = new Float32Array(DUST * 6), dust = Array.from({ length: DUST }, () => new THREE.Vector3(rnd(-30, 30), rnd(-4, 22), rnd(-40, 26)));
+const dustG = new THREE.BufferGeometry(); dustG.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+const dustLines = new THREE.LineSegments(dustG, new THREE.LineBasicMaterial({ color: 0xffc48a, transparent: true, opacity: .45, blending: THREE.AdditiveBlending, depthWrite: false }));
+dustLines.frustumCulled = false; scene.add(dustLines);
+function moveDust(dt, p) {
+  dust.forEach((v, i) => {
+    const [x, y, z] = pullDir(v.x, v.y, v.z), sp = (2 + p * .9) * (.6 + (i % 5) * .2), len = .15 + p * .045;
+    v.x += x * sp * dt; v.y += y * sp * dt; v.z += z * sp * dt;
+    if (v.y > 24 || v.z < -42) v.set(rnd(-30, 30), rnd(-4, 10), rnd(-20, 30));
+    dustPos.set([v.x, v.y, v.z, v.x - x * len, v.y - y * len, v.z - z * len], i * 6);
+  });
+  dustG.attributes.position.needsUpdate = true;
+}
+
+// ---------- kocke (sve u jednom pozivu crtanja) ----------
+const MAXB = 2500;
+const inst = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({ map: canvasTex(64, 64, x => {
+  x.fillStyle = '#c4c4c4'; x.fillRect(0, 0, 64, 64);
+  x.fillStyle = '#fff'; x.fillRect(4, 4, 56, 56);
+  for (let i = 0; i < 90; i++) { x.fillStyle = `rgba(0,0,0,${Math.random() * .08})`; x.fillRect(4 + Math.random() * 52, 4 + Math.random() * 52, 4, 4); }
+}) }), MAXB);
+inst.castShadow = inst.receiveShadow = true;
+inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage); inst.frustumCulled = false; scene.add(inst);
+let blocks = [], grid = new Map();
+const dummy = new THREE.Object3D(), col = new THREE.Color();
+function place(b) {
+  dummy.position.set(b.px, b.py, b.pz);
+  dummy.rotation.set(b.spin, b.spin * .7, 0);
+  const near = b.state === 1 ? Math.min(1, Math.max(.15, (Math.hypot(b.px - HOLE.x, b.py - HOLE.y, b.pz - HOLE.z) - 10) / 70)) : 1;
+  dummy.scale.setScalar(b.state === 2 ? 0 : (b.state === 1 ? .95 : 1) * near);
+  dummy.updateMatrix(); inst.setMatrixAt(b.id, dummy.matrix); inst.instanceMatrix.needsUpdate = true;
+}
+function loadWorld(list) {
+  grid = new Map();
+  blocks = list.map(([x, y, z, c, state], id) => ({ id, x, y, z, state, spin: 0, px: x + .5, py: y + .5, pz: z + .5 }));
+  list.forEach(([x, y, z, c], i) => { inst.setColorAt(i, col.setHex(c).multiplyScalar(.92 + ((x * 7 + y * 13 + z * 5) & 7) * .022)); });
+  for (const b of blocks) { place(b); if (b.state === 0) grid.set(key(b.x, b.y, b.z), b); }
+  inst.count = blocks.length; inst.instanceColor.needsUpdate = true;
+}
+
+// ---------- igrači ----------
+function makeBody(name, color) {
+  const g = new THREE.Group();
+  const part = (w, h, d, x, y, z, c) => {
+    const m = new THREE.Mesh(box, mat(c)); m.castShadow = true; m.scale.set(w, h, d); m.position.set(x, y, z); g.add(m); return m;
+  };
+  part(.7, .6, .4, 0, .8, 0, color);                  // trup
+  part(.55, .5, .5, 0, 1.36, 0, 0xffd9b0);            // glava
+  part(.1, .1, .05, -.13, 1.4, .26, 0x111111); part(.1, .1, .05, .13, 1.4, .26, 0x111111);
+  const legs = [-.18, .18].map(x => part(.25, .5, .3, x, .25, 0, 0x2b3550));
+  const arms = [-.47, .47].map(x => part(.2, .6, .25, x, .8, 0, color));
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+  const x = c.getContext('2d'); x.font = 'bold 34px sans-serif'; x.textAlign = 'center';
+  x.fillStyle = '#fff'; x.strokeStyle = '#000'; x.lineWidth = 6; x.strokeText(name, 128, 44); x.fillText(name, 128, 44);
+  const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false }));
+  label.scale.set(2.4, .6, 1); label.position.y = 2; g.add(label);
+  g.userData = { arms, legs }; scene.add(g); return g;
+}
+function pose(g, hold, moving) {
+  const s = moving ? Math.sin(performance.now() / 90) * .7 : 0;
+  g.userData.legs.forEach((l, i) => l.rotation.x = i ? s : -s);
+  g.userData.arms.forEach((a, i) => { a.rotation.x = hold ? -1.6 : (i ? -s : s); a.position.z = hold ? .3 : 0; });
+}
+
+// ---------- mreža ----------
+let ws, myId, phase = 'lobby', roundT = 0, timer = 0, results = null;
+const others = new Map(), me = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, alive: false, stam: 100, hold: null, ground: false, stun: 0 };
+const feed = [];
+const say = s => { feed.push({ s, at: performance.now() }); if (feed.length > 5) feed.shift(); };
+const tx = o => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
+function connect(name) {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => tx({ type: 'join', name });
+  ws.onclose = () => { $('msg').textContent = 'Veza je prekinuta. Osvježi stranicu.'; ws = null; };
+  ws.onmessage = e => {
+    if (typeof e.data !== 'string') {
+      const a = new Int16Array(e.data);
+      for (let i = 0; i < a.length; i += 4) {
+        const b = blocks[a[i]];
+        if (!b || b.state === 2) continue;
+        b.tx = a[i + 1] / 100; b.ty = a[i + 2] / 100; b.tz = a[i + 3] / 100;
+      }
+      return;
+    }
+    const m = JSON.parse(e.data);
+    if (m.type === 'welcome') myId = m.id;
+    else if (m.type === 'world') { loadWorld(m.blocks); me.hold = null; }
+    else if (m.type === 'detach') for (const id of m.ids) { const b = blocks[id]; b.state = 1; grid.delete(key(b.x, b.y, b.z)); }
+    else if (m.type === 'gone') for (const id of m.ids) { const b = blocks[id]; b.state = 2; place(b); if (me.hold?.b === b) me.hold = null; }
+    else if (m.type === 'spawn') { Object.assign(me, { x: m.x, y: m.y, z: m.z, vx: 0, vy: 0, vz: 0, alive: true, stam: 100, hold: null }); results = null; }
+    else if (m.type === 'died') { say('💀 ' + m.name + ' je progutan'); if (m.id === myId) { me.alive = false; me.hold = null; } }
+    else if (m.type === 'pushed') {
+      if (me.hold) { me.stam -= 30; if (me.stam <= 0) me.hold = null; }
+      if (!me.hold) { me.vx = m.x; me.vz = m.z; me.vy = Math.max(me.vy, 6); me.stun = .45; }
+      say('👊 ' + m.by + ' te gurnuo');
+    } else if (m.type === 'results') results = m.results;
+    else if (m.type === 'state') {
+      phase = m.phase; roundT = m.t; timer = m.timer;
+      const ids = new Set();
+      for (const [id, name, color, x, y, z, yaw, alive, hold] of m.players) {
+        if (id === myId) {
+          if (!me.mesh) me.mesh = makeBody(name, color);
+          continue;
+        }
+        ids.add(id);
+        let o = others.get(id);
+        if (!o) { o = { name, mesh: makeBody(name, color) }; o.mesh.position.set(x, y, z); others.set(id, o); }
+        Object.assign(o, { x, y, z, yaw, alive, hold });
+      }
+      for (const [id, o] of others) if (!ids.has(id)) { scene.remove(o.mesh); others.delete(id); }
+    }
+  };
+}
+$('join').onclick = () => { $('menu').style.display = 'none'; connect($('name').value.trim() || 'Igrač'); };
+$('name').onkeydown = e => e.key === 'Enter' && $('join').click();
+$('start').onclick = () => tx({ type: 'start' });
+
+// ---------- upravljanje ----------
+const keys = {}; let camYaw = 0, camPitch = .08, grabMouse = false, grabTouch = false, jumpTouch = false, spec = 0;
+const joy = { x: 0, y: 0 };
+const push = () => { if (me.alive) tx({ type: 'push' }); else spec++; };
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  keys[e.code] = true;
+  if (e.code === 'KeyF' && !e.repeat) push();
+  if (e.code === 'Enter') tx({ type: 'start' });
+  if (e.code === 'Space') e.preventDefault();
+});
+addEventListener('keyup', e => keys[e.code] = false);
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; grabMouse = false; });
+const cv = renderer.domElement;
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('mousedown', e => {
+  if (touch) return;
+  if (document.pointerLockElement !== cv) { cv.requestPointerLock?.(); return; }
+  if (e.button === 2) grabMouse = true; else push();
+});
+addEventListener('mouseup', e => { if (e.button === 2) grabMouse = false; });
+const look = (dx, dy, s) => { camYaw -= dx * s; camPitch = Math.max(-.6, Math.min(1.3, camPitch + dy * s)); };
+addEventListener('mousemove', e => { if (document.pointerLockElement === cv) look(e.movementX, e.movementY, .003); });
+let lookId = null, lx = 0, ly = 0;
+cv.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') { lookId = e.pointerId; lx = e.clientX; ly = e.clientY; } });
+cv.addEventListener('pointermove', e => { if (e.pointerId === lookId) { look(e.clientX - lx, e.clientY - ly, .007); lx = e.clientX; ly = e.clientY; } });
+function hold(el, down, up, move) {
+  el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture(e.pointerId); down(e); });
+  if (move) el.addEventListener('pointermove', e => el.hasPointerCapture(e.pointerId) && move(e));
+  for (const n of ['pointerup', 'pointercancel']) el.addEventListener(n, () => up());
+}
+const moveJoy = e => {
+  const r = $('joy').getBoundingClientRect();
+  let x = (e.clientX - r.left - 60) / 50, y = (e.clientY - r.top - 60) / 50;
+  const l = Math.max(1, Math.hypot(x, y)); joy.x = x / l; joy.y = y / l;
+  $('knob').style.transform = `translate(${joy.x * 40}px,${joy.y * 40}px)`;
+};
+hold($('joy'), moveJoy, () => { joy.x = joy.y = 0; $('knob').style.transform = ''; }, moveJoy);
+hold($('bGrab'), () => grabTouch = true, () => grabTouch = false);
+hold($('bJump'), () => jumpTouch = true, () => jumpTouch = false);
+hold($('bPush'), push, () => {});
+
+// ---------- fizika mog igrača ----------
+const W = .35, H = 1.6;
+function hits(x, y, z) {
+  for (let i = Math.floor(x - W); i <= Math.floor(x + W); i++)
+    for (let j = Math.floor(y); j <= Math.floor(y + H); j++)
+      for (let k = Math.floor(z - W); k <= Math.floor(z + W); k++)
+        if (grid.has(key(i, j, k))) return true;
+  return false;
+}
+function moveAxis(ax, d) {
+  const old = me[ax]; me[ax] += d;
+  if (hits(me.x, me.y, me.z)) {
+    me[ax] = old;
+    if (ax === 'y') { if (d < 0) me.ground = true; me.vy = 0; } else me['v' + ax] = 0;
+  }
+}
+// najbliži predmet za koji se mogu uhvatiti: kocka (stoji ili leti) ili drugi igrač
+function findGrab() {
+  let best = null, bd = 1.25;
+  const test = (cx, cy, cz, half, obj) => {
+    const dx = Math.max(0, Math.abs(cx - me.x) - half - W);
+    const dz = Math.max(0, Math.abs(cz - me.z) - half - W);
+    const dy = Math.max(0, cy - half - (me.y + H), me.y - (cy + half));
+    const d = Math.hypot(dx, dy, dz) + Math.hypot(cx - me.x, cy - me.y - .8, cz - me.z) * .01;
+    if (d < bd) { bd = d; best = obj; }
+  };
+  for (const b of blocks) if (b.state !== 2 && Math.abs(b.px - me.x) < 3 && Math.abs(b.pz - me.z) < 3) test(b.px, b.py, b.pz, .5, { b });
+  for (const o of others.values()) if (o.alive) test(o.x, o.y + .8, o.z, .35, { o });
+  return best;
+}
+let localPull = 0, drain = 0, covered = 0;
+function step(dt) {
+  const wantGrab = keys.KeyE || keys.ShiftLeft || keys.ShiftRight || grabMouse || grabTouch;
+  const cx = me.x, cy = me.y + .8, cz = me.z;
+  covered = shelter(grid, me.x, me.y, me.z);
+  localPull = power(roundT, phase === 'play') * (1 - .75 * covered);   // potpuni zaklon: 75 % slabije
+  if (!wantGrab) me.hold = null;
+  else if (!me.hold && me.stam > 8 && me.stun <= 0) {
+    const f = findGrab();
+    if (f) {
+      const p = f.b ? [f.b.px, f.b.py, f.b.pz] : [f.o.x, f.o.y, f.o.z];
+      me.hold = { ...f, dx: me.x - p[0], dy: me.y - p[1], dz: me.z - p[2] };
+    }
+  }
+  me.stun -= dt;
+  if (me.hold?.o && !me.hold.o.alive) me.hold = null;
+  if (me.hold) {
+    const h = me.hold, p = h.b ? [h.b.px, h.b.py, h.b.pz] : [h.o.x, h.o.y, h.o.z];
+    me.x = p[0] + h.dx; me.y = p[1] + h.dy; me.z = p[2] + h.dz;
+    me.vx = me.vy = me.vz = 0;
+    drain = 1.5 + 9 * (localPull / 30) ** 2;           // jača rupa = brže trošenje
+    me.stam -= drain * dt;
+    if (me.stam <= 0) { me.stam = 0; me.hold = null; say('😫 Popustio ti je stisak!'); }
+  } else {
+    me.stam = Math.min(100, me.stam + (me.ground ? 12 : 2) * dt);
+    let ix = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + joy.x;
+    let iz = (keys.KeyS || keys.ArrowDown ? 1 : 0) - (keys.KeyW || keys.ArrowUp ? 1 : 0) + joy.y;
+    const il = Math.max(1, Math.hypot(ix, iz)); ix /= il; iz /= il;
+    const wx = ix * Math.cos(camYaw) + iz * Math.sin(camYaw), wz = -ix * Math.sin(camYaw) + iz * Math.cos(camYaw);
+    if (Math.hypot(wx, wz) > .1) me.yaw = Math.atan2(wx, wz);
+    const [px, py, pz] = pullDir(me.x, cy, me.z).map(v => v * localPull);
+    if (me.ground) {                                   // trenje drži dok rupa ne postane prejaka
+      const ph = Math.hypot(px, pz), slide = Math.max(0, ph - 6) * .6 / (ph || 1);
+      const k = me.stun > 0 ? 0 : Math.min(1, dt * 14);
+      me.vx += (wx * 6 + px * slide - me.vx) * k; me.vz += (wz * 6 + pz * slide - me.vz) * k;
+      if (keys.Space || jumpTouch) { me.vy = 8.8; me.ground = false; }
+    } else {
+      me.vx += (px + wx * 10) * dt; me.vz += (pz + wz * 10) * dt;
+      const drag = 1 - dt * 1.2; me.vx *= drag; me.vz *= drag;
+    }
+    me.vy = Math.max(-22, Math.min(16, me.vy + (py - G) * dt));
+    me.ground = false;
+    const n = Math.ceil(Math.max(Math.abs(me.vx), Math.abs(me.vy), Math.abs(me.vz)) * dt / .3) || 1;
+    for (let i = 0; i < n; i++) { moveAxis('x', me.vx * dt / n); moveAxis('y', me.vy * dt / n); moveAxis('z', me.vz * dt / n); }
+  }
+  // sudari s letećim kockama i drugim igračima
+  if (!me.hold) {
+    for (const b of blocks) if (b.state === 1) {
+      const ex = me.x - b.px, ey = me.y + .8 - b.py, ez = me.z - b.pz;
+      if (Math.abs(ex) < .85 && Math.abs(ey) < 1.3 && Math.abs(ez) < .85) {
+        const l = Math.hypot(ex, ez) || 1; me.vx += ex / l * 30 * dt; me.vz += ez / l * 30 * dt;
+      }
+    }
+    for (const o of others.values()) if (o.alive && Math.abs(o.y - me.y) < 1.5) {
+      const ex = me.x - o.x, ez = me.z - o.z, l = Math.hypot(ex, ez);
+      if (l < .7 && l > .01) { moveAxis('x', ex / l * (.7 - l) * .5); moveAxis('z', ez / l * (.7 - l) * .5); }
+    }
+  }
+  if (lost(me.x, me.y, me.z)) {
+    me.hold = null; tx({ type: 'dead' });
+    if (phase === 'play') me.alive = false; else Object.assign(me, { x: 0, y: 1, z: 4, vx: 0, vy: 0, vz: 0 });
+  }
+}
+
+// ---------- glavna petlja ----------
+let last = performance.now(), acc = 0, sendAcc = 0, hudAcc = 0;
+const look3 = new THREE.Vector3(), want = new THREE.Vector3();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(.1, (now - last) / 1000); last = now;
+  const smooth = Math.min(1, dt * 14);
+  for (const b of blocks) if (b.state === 1 && b.tx !== undefined) {
+    b.px += (b.tx - b.px) * smooth; b.py += (b.ty - b.py) * smooth; b.pz += (b.tz - b.pz) * smooth;
+    b.spin += dt * 1.5; place(b);
+  }
+  if (me.alive) for (acc = Math.min(acc + dt, .1); acc >= 1 / 60 && me.alive; acc -= 1 / 60) step(1 / 60);
+  if ((sendAcc += dt) > .05 && me.alive) { sendAcc = 0; tx({ type: 'pos', x: +me.x.toFixed(2), y: +me.y.toFixed(2), z: +me.z.toFixed(2), yaw: +me.yaw.toFixed(2), hold: !!me.hold }); }
+  if (me.mesh) {
+    me.mesh.visible = me.alive; me.mesh.position.set(me.x, me.y, me.z); me.mesh.rotation.y = me.yaw;
+    pose(me.mesh, me.hold, me.ground && Math.hypot(me.vx, me.vz) > 1);
+  }
+  for (const o of others.values()) {
+    o.mesh.visible = !!o.alive;
+    const moving = Math.hypot(o.x - o.mesh.position.x, o.z - o.mesh.position.z) > .08;
+    o.mesh.position.lerp(want.set(o.x, o.y, o.z), smooth); o.mesh.rotation.y = o.yaw; pose(o.mesh, o.hold, moving);
+  }
+  // kamera: prati mene, a ako sam mrtav onda preživjele
+  const living = [...others.values()].filter(o => o.alive);
+  const watched = me.alive ? me : living[spec % (living.length || 1)];
+  if (watched) look3.lerp(want.set(watched.x, watched.y + 1.3, watched.z), Math.min(1, dt * 18));
+  else look3.lerp(want.set(0, 6, 0), dt);
+  let dist = watched ? 7 : 32;
+  if (watched) for (let s = 1; s < dist; s += .3)           // kamera ne ulazi u zidove
+    if (grid.has(key(Math.floor(look3.x + Math.sin(camYaw) * Math.cos(camPitch) * s),
+      Math.floor(look3.y + Math.sin(camPitch) * s), Math.floor(look3.z + Math.cos(camYaw) * Math.cos(camPitch) * s)))) { dist = s - .3; break; }
+  camera.position.set(look3.x + Math.sin(camYaw) * Math.cos(camPitch) * dist,
+    look3.y + Math.sin(camPitch) * dist, look3.z + Math.cos(camYaw) * Math.cos(camPitch) * dist);
+  camera.lookAt(look3);
+  const p = power(roundT, phase === 'play');
+  hole.scale.setScalar(.8 + p / 90);
+  time.value += dt * (.5 + p / 25);
+  glowLight.intensity = 1.2 + p / 18;
+  moveDust(dt, p);
+  floaters.forEach((m, i) => { m.position.y = m.userData.y + Math.sin(now / 1400 + i) * .8; m.rotation.x += dt * .1; });
+  sky.position.copy(camera.position); stars.position.copy(camera.position);
+  renderer.render(scene, camera);
+
+  if ((hudAcc += dt) < .1) return;
+  hudAcc = 0;
+  const left = Math.max(0, Math.ceil(ROUND - roundT));
+  $('top').textContent = phase === 'play'
+    ? `⏱ ${left / 60 | 0}:${String(left % 60).padStart(2, '0')}  ·  🕳️ ${Math.round(power(roundT) / 30 * 100)}%  ·  🧍 ${living.length + (me.alive ? 1 : 0)}`
+    : phase === 'lobby' ? `Čekaonica · igrača: ${others.size + 1}` : '';
+  $('start').style.display = phase === 'lobby' && ws ? 'block' : 'none';
+  let msg = '';
+  if (phase === 'count') msg = 'Runda počinje za ' + timer;
+  else if (phase === 'end' && results) msg = (results.some(r => r.alive) ? '🏆 Kraj runde!\n' : '🕳️ Crna rupa je progutala sve!\n') +
+    results.map(r => `${r.alive ? '✅' : '💀'} ${r.name} – ${r.time} s`).join('\n');
+  else if (phase === 'play' && !me.alive) msg = watched ? `👀 Gledaš: ${watched.name}\n(F / klik / GURNI = sljedeći)` : 'Gledaš igru';
+  else if (phase === 'play' && gust(roundT)) msg = '⚠️ NALET! DRŽI SE!';
+  $('msg').textContent = ws ? msg : $('msg').textContent;
+  $('msg').style.top = phase === 'play' && !me.alive ? '10%' : '22%';
+  $('stam').style.display = me.alive ? 'block' : 'none';
+  $('fill').style.width = me.stam + '%';
+  $('fill').style.background = me.stam > 50 ? '#5ee06a' : me.stam > 20 ? '#ffc233' : '#ff4d4d';
+  $('stext').textContent = me.hold ? `✊ Možeš se držati još ${Math.ceil(me.stam / drain)} s`
+    : `Snaga stiska ${Math.round(me.stam)}%` + '';
+  if (me.alive && phase === 'play' && covered > 0) $('stext').textContent += ` · 🛡️ zaklon: ${Math.round(covered * 75)}% slabije`;
+  const t0 = performance.now();
+  $('feed').textContent = feed.filter(f => t0 - f.at < 5000).map(f => f.s).join('\n');
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

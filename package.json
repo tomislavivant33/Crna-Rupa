@@ -1,0 +1,9 @@
+{
+  "name": "crna-rupa",
+  "version": "1.0.0",
+  "main": "server.js",
+  "type": "module",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "three": "0.160.0", "ws": "^8.18.0" },
+  "engines": { "node": ">=18" }
+}
